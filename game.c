@@ -182,7 +182,7 @@ internal u32 get_average_from_pixels(u32 pixels[], u32 size)
 
 internal Texture load_texture_from_file(const char *file_path)
 {
-    local_persist int id = 2;
+    local_persist int id = 2; // 0 is emtpy space and 1 is untextured wall
     Texture texture = {0};
 
     FILE *file = fopen(file_path, "rb");
@@ -220,6 +220,28 @@ internal Texture load_texture_from_file(const char *file_path)
     texture.tile_color = color_from_u32(get_average_from_pixels(texture.data, texture.width * texture.height));
 
     return texture;
+}
+
+internal void texture_crop(Texture *texture)
+{
+    for (u32 y = 0; y < texture->height; y++) {
+        b32 empty = true;
+        for (u32 x = 0; x < texture->height; x++) {
+            if (texture->data[texture->width * y + x] & 0x00FFFFFF) {
+                empty = false;
+            }
+        }
+
+        if (empty) {
+            printf("empty\n");
+            memmove(
+                &texture->data[texture->width * y],
+                &texture->data[texture->width * (y + 1)],
+                sizeof(u32) * (texture->height - y - 1) * texture->width
+            );
+            y--;
+        }
+    }
 }
 
 Rect rect_new(u32 x, u32 y, u32 w, u32 h)
@@ -261,7 +283,7 @@ internal Button button_new(const char *text, i32 ptsize, Rect rect,
     return (Button) {
         .pressed = false,
         .box = box_new(text, ptsize, rect, box_style_flag,
-                        fg, bg, border_color, border_radius, border_thickness)
+                       fg, bg, border_color, border_radius, border_thickness)
     };
 }
 
@@ -330,7 +352,7 @@ void player_init(void)
     player.color = blue;
 }
 
-void player_move_forward(f64 dt)
+internal void player_move_forward(f64 dt)
 {
     V2f old_pos = player.pos;
 
@@ -340,7 +362,7 @@ void player_move_forward(f64 dt)
     }
 }
 
-void player_move_backward(f64 dt)
+internal void player_move_backward(f64 dt)
 {
     V2f old_pos = player.pos;
 
@@ -350,13 +372,13 @@ void player_move_backward(f64 dt)
     }
 }
 
-void player_rotate_clockwise(f64 dt)
+internal void player_rotate_clockwise(f64 dt)
 {
     player.dir = v2f_rotate(player.dir, radians_from_degrees(player.rotation_vel) * dt);
     player.plane = v2f_normal(player.dir);
 }
 
-void player_rotate_counterclockwise(f64 dt)
+internal void player_rotate_counterclockwise(f64 dt)
 {
     player.dir = v2f_rotate(player.dir, radians_from_degrees(-player.rotation_vel) * dt);
     player.plane = v2f_normal(player.dir);
@@ -425,19 +447,13 @@ internal void draw_crosshair(Color color)
 
 f32 z_buffer[WINDOW_WIDTH];
 
-void entities_sort()
+internal void entities_sort()
 {
-    if (game.entities.count == 0) {
-        return;
-    }
-
     while (true){
         b32 changed = false;
-        for (u32 i = 0; i < game.entities.count - 1; i++) {
-            if (game.entities.items[i].square_dist_to_player < game.entities.items[i + 1].square_dist_to_player) {
-                // 0x1 0x2    t -> 0x2
-                //  a   b
-                Entity temp = LIST_GET(game.entities, i + 1);
+        for (u64 i = 0; game.entities.count > 0 && i < game.entities.count - 1; i++) {
+            if (LIST_GET(game.entities, i).square_dist_to_player < LIST_GET(game.entities, i).square_dist_to_player) {
+                Entity temp = LIST_GET(game.entities, (u64)i + 1);
                 *LIST_GET_PTR(game.entities, i + 1) = LIST_GET(game.entities, i);
                 *LIST_GET_PTR(game.entities, i) = temp;
                 changed = true;
@@ -758,7 +774,9 @@ internal void draw_overlay(Overlay overlay)
     platform_draw_text(white, black_transparent, overlay.rect, overlay.text, overlay.ptsize);
 }
 
-Entity entity_new(V2f pos, Texture *texture) {
+internal Entity entity_new(V2f pos, Texture *texture)
+{
+    texture_crop(texture);
     return (Entity) {
         .pos = pos,
         .texture = texture,
@@ -839,6 +857,7 @@ internal void game_view_toggle_menu(void)
         game.view = VIEW_GAME;
     }
     platform_play_wav(game.menu.transition_sound);
+    printf("played wav\n");
 }
 
 internal inline void game_toggle_crosshair(void)
@@ -846,7 +865,7 @@ internal inline void game_toggle_crosshair(void)
     game.show_crosshair = !game.show_crosshair;
 }
 
-void game_process_mouse(void)
+internal void game_process_mouse(void)
 {
     for (u32 i = 0; i < ARRAY_COUNT(game.menu.buttons.v); i++) {
         Button *button = &game.menu.buttons.v[i];

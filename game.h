@@ -121,18 +121,18 @@ typedef enum {
 
 typedef struct {
     u32 id;
-    Color tile_color;
     u32 *data;
     u32 width;
     u32 height;
 
+    Color tile_color;
     char *name;
 } Texture;
 
 typedef struct {
     Texture *items;
-    size_t count;
-    size_t capacity;
+    u64 count;
+    u64 capacity;
 } Textures;
 
 typedef enum {

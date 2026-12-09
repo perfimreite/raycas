@@ -33,12 +33,13 @@ global SDL_Window *window;
 global SDL_Renderer *renderer;
 global SDL_Texture *frame_texture;
 
-internal void platform_val_err(i32 code)
+internal i32 platform_val_err(i32 code)
 {
     if (code <= 0) {
         fprintf(stderr, "SDL ERROR: %s\n", SDL_GetError());
         exit(1);
     }
+    return code;
 }
 
 internal void *platform_ptr_err(void *code)
@@ -63,7 +64,7 @@ void platform_update_mouse_state(Mouse_State *mouse_state)
     mouse_state->key_right.is_down  = mouse_button_state & SDL_BUTTON_RMASK;
 }
 
-internal SDL_Color translate_color(Color color)
+internal SDL_Color platform_translate_color(Color color)
 {
      return (SDL_Color) {
         .r = color.r,
@@ -73,7 +74,7 @@ internal SDL_Color translate_color(Color color)
     };
 }
 
-internal SDL_FPoint translate_point(V2f point)
+internal SDL_FPoint platform_translate_point(V2f point)
 {
     return (SDL_FPoint) {
         .x = point.x,
@@ -81,7 +82,7 @@ internal SDL_FPoint translate_point(V2f point)
     };
 }
 
-internal SDL_FRect translate_rect(Rect rect)
+internal SDL_FRect platform_translate_rect(Rect rect)
 {
      return (SDL_FRect) {
         .x = rect.x,
@@ -93,14 +94,14 @@ internal SDL_FRect translate_rect(Rect rect)
 
 void platform_draw_point(Color color, V2f a)
 {
-    SDL_Color sdl_color = translate_color(color);
+    SDL_Color sdl_color = platform_translate_color(color);
     platform_val_err(SDL_SetRenderDrawColor(renderer, sdl_color.r, sdl_color.g, sdl_color.b, sdl_color.a));
     platform_val_err(SDL_RenderPoint(renderer, a.x, a.y));
 }
 
 void platform_draw_line(Color color, V2f a, V2f b)
 {
-    SDL_Color sdl_color = translate_color(color);
+    SDL_Color sdl_color = platform_translate_color(color);
     platform_val_err(SDL_SetRenderDrawColor(renderer, sdl_color.r, sdl_color.g, sdl_color.b, sdl_color.a));
     platform_val_err(SDL_RenderLine(renderer, a.x, a.y, b.x, b.y));
 }
@@ -147,9 +148,9 @@ void platform_draw_circle_filled(Color color, V2f center, i32 radius)
 
 void platform_draw_rect(Color color, Rect rect)
 {
-    SDL_Color sdl_color = translate_color(color);
+    SDL_Color sdl_color = platform_translate_color(color);
     platform_val_err(SDL_SetRenderDrawColor(renderer, sdl_color.r, sdl_color.g, sdl_color.b, sdl_color.a));
-    SDL_FRect sdl_rect = translate_rect(rect);
+    SDL_FRect sdl_rect = platform_translate_rect(rect);
     platform_val_err(SDL_RenderFillRect(renderer, &sdl_rect));
     platform_val_err(SDL_RenderRect(renderer, &sdl_rect));
 }
@@ -228,15 +229,15 @@ Rect platform_center_text_in_rect(Rect rect, i32 ptsize, const char *text)
 
 void platform_draw_text(Color fg, Color bg, Rect rect, const char *text, i32 ptsize)
 {
-    SDL_Color sdl_fg = translate_color(fg);
-    SDL_Color sdl_bg = translate_color(bg);
+    SDL_Color sdl_fg = platform_translate_color(fg);
+    SDL_Color sdl_bg = platform_translate_color(bg);
 
     Font *font = get_font(ptsize);
 
     SDL_Surface *surface = platform_ptr_err(TTF_RenderText_Shaded(font->font, text, strlen(text), sdl_fg, sdl_bg));
     SDL_Texture *texture = platform_ptr_err(SDL_CreateTextureFromSurface(renderer, surface));
 
-    SDL_FRect sdl_rect = translate_rect(rect);
+    SDL_FRect sdl_rect = platform_translate_rect(rect);
 
     platform_val_err(SDL_RenderTexture(renderer, texture, NULL, &sdl_rect));
 
@@ -246,8 +247,8 @@ void platform_draw_text(Color fg, Color bg, Rect rect, const char *text, i32 pts
 
 b32 platform_point_in_rect(V2f point, Rect rect)
 {
-    SDL_FPoint sdl_point = translate_point(point);
-    SDL_FRect sdl_rect = translate_rect(rect);
+    SDL_FPoint sdl_point = platform_translate_point(point);
+    SDL_FRect sdl_rect = platform_translate_rect(rect);
     return SDL_PointInRectFloat(&sdl_point, &sdl_rect);
 }
 
@@ -266,11 +267,11 @@ void platform_set_cursor(Cursor_Kind cursor)
         default: {} break;
 
         case CURSOR_KIND_ARROW: {
-            SDL_SetCursor(cursor_arrow);
+            platform_val_err(SDL_SetCursor(cursor_arrow));
         } break;
 
         case CURSOR_KIND_HAND: {
-            SDL_SetCursor(cursor_hand);
+            platform_val_err(SDL_SetCursor(cursor_hand));
         } break;
     }
 }
@@ -295,8 +296,13 @@ void platform_load_wav(Sound *sound)
 void platform_play_wav(Sound sound)
 {
     SDL_AudioStream *stream = LIST_GET(audio_streams, sound.stream_index);
-    if (SDL_GetAudioStreamQueued(stream) < (i32)sound.count) {
-        SDL_PutAudioStreamData(stream, sound.data, sound.count);
+    i32 queued_output = SDL_GetAudioStreamQueued(stream);
+    if (queued_output < 0) {
+        fprintf(stderr, "SDL ERROR: %s\n", SDL_GetError());
+    }
+
+    if (queued_output < (i32)sound.count) {
+        platform_val_err(SDL_PutAudioStreamData(stream, sound.data, sound.count));
     }
 }
 
@@ -309,12 +315,11 @@ i32 main(void)
 
     platform_val_err(SDL_CreateWindowAndRenderer("Raycas", WINDOW_WIDTH, WINDOW_HEIGHT, 0, &window, &renderer));
 
-    if (!SDL_Init(SDL_INIT_AUDIO)) {
-        fprintf(stdout, "ERROR: Failed to initialize SDL: %s\n", SDL_GetError());
-        return 1;
-    }
+    platform_val_err(SDL_Init(SDL_INIT_AUDIO));
 
-    audio_device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
+    audio_device = platform_val_err(SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL));
+    const char *audio_device_name = platform_ptr_err((void *)SDL_GetAudioDeviceName(audio_device));
+    printf("INFO: audio device: %s, %s\n", audio_device_name, SDL_IsAudioDevicePhysical(audio_device) ? "physical" : "not physical");
 
     SDL_Event event = {0};
     const bool *keystate = NULL;
@@ -384,7 +389,7 @@ i32 main(void)
 
         keystate = SDL_GetKeyboardState(NULL);
 
-        // update player position
+        // set movement keys
         if (keystate[SDL_SCANCODE_W]) {
             game.keyboard_state.key_w.active = true;
         }
@@ -403,11 +408,10 @@ i32 main(void)
         // update
         game_update(frame_time.dt);
 
-        // rendering
+        // render
         game_render(frame_time.dt);
 
-        SDL_RenderPresent(renderer);
-
+        platform_val_err(SDL_RenderPresent(renderer));
 
         // compute delta time
         frame_time.end = time_in_seconds();
@@ -419,7 +423,4 @@ i32 main(void)
 
     return 0;
 }
-
-// TODO
-//  - Better handle SDL return error values (-1, 0, bool, NULL...)
 
